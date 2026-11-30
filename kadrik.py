@@ -687,6 +687,8 @@ class App:
                 self._log(T("trial_left", n=left))
             elif state == "expired":
                 self._log(T("demo_over"))
+                # Демо закончилось — открываем страницу оплаты при каждом запуске
+                self.root.after(1500, self._open_site)
             self._close_activation()
 
         try:
