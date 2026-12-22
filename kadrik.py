@@ -53,12 +53,21 @@ try:
 except ImportError:
     HAS_UPDATER = False
 
-# Лицензия / демо (единая модель бренда: 3 дня демо, привязка к отпечатку ПК)
+# Лицензия / демо (модель как у Экранника: демо бессрочное с водяным знаком,
+# полная версия — отдельная сборка DEMO_EDITION=False, без ключей и дат)
 try:
     import license as lic
     HAS_LIC = True
 except Exception:
     HAS_LIC = False
+
+# Водяной знак демо-редакции (demo_mark.py)
+try:
+    import demo_mark
+    DEMO_EDITION = bool(getattr(demo_mark, "DEMO_EDITION", True))
+except Exception:
+    demo_mark = None
+    DEMO_EDITION = False
 
 # Pillow — нужен только для режима «самые чёткие кадры» (оценка резкости)
 try:
@@ -157,6 +166,7 @@ STRINGS = {
         "no_ff":    "Нет движка видео.\nНужен интернет",
         "old_ver":  "Старая версия: нет авто-загрузки",
         # Демо / активация
+        "demo_wm":     "Демо: кадры с водяным знаком",
         "trial_left":  "Демо: осталось {n} дн.",
         "demo_over":   "Демо закончилось",
         "buy_at":      "Полная версия за 499 рублей",
@@ -196,6 +206,7 @@ STRINGS = {
         "no_ff":    "No video engine.\nInternet needed",
         "old_ver":  "Old version: no auto-download",
         # Demo / activation
+        "demo_wm":     "Demo: frames have a watermark",
         "trial_left":  "Demo: {n} days left",
         "demo_over":   "Demo Expired",
         "buy_at":      "Full version for $9.99",
@@ -364,6 +375,13 @@ def extract_frames(video_path, output_dir, cfg, log_fn=None):
         # Ничего не удаляем — все прежние кадры сохраняются.
         pass
 
+    def _stamp(dst):
+        # Демо-редакция: водяной знак вшивается в каждый сохраняемый кадр.
+        if DEMO_EDITION:
+            if demo_mark is None:
+                raise RuntimeError("demo_mark module is missing")
+            demo_mark.stamp_image(str(dst), LANG)
+
     def _save_ordered(items):
         """items: список (время, путь) — сохраняем по порядку времени."""
         items = sorted(items, key=lambda x: x[0])
@@ -373,6 +391,8 @@ def extract_frames(video_path, output_dir, cfg, log_fn=None):
                 Path(p).replace(dst)
             except Exception:
                 pass
+            else:
+                _stamp(dst)
         return len(items)
 
     # -------- УМНЫЙ РЕЖИМ --------
@@ -441,6 +461,9 @@ def extract_frames(video_path, output_dir, cfg, log_fn=None):
         raise RuntimeError(result.stderr[:300])
 
     files = sorted(output_dir.glob(f"{prefix}_*.{ext}"))
+    if DEMO_EDITION:
+        for _f in files:
+            demo_mark.stamp_image(str(_f), LANG)
     if log_fn:
         log_fn(T("done", n=len(files)))
     return output_dir
@@ -674,16 +697,18 @@ class App:
         self.lic_left = left
         try:
             if getattr(lic, "HAS_STATUS_HELPERS", True):
-                lic.write_status("demo" if state == "trial" else state, left, BASE_DIR)
-                if state in ("trial", "expired"):
-                    lic.demo_ping("demo" if state == "trial" else "expired",
+                lic.write_status("demo" if state in ("demo", "trial") else state, left, BASE_DIR)
+                if state in ("demo", "trial", "expired"):
+                    lic.demo_ping("demo" if state in ("demo", "trial") else "expired",
                                   left if state == "trial" else 0)
         except Exception:
             pass
 
         def _apply():
             self._set_demo_label()
-            if state == "trial":
+            if state == "demo":
+                self._log(T("demo_wm"))
+            elif state == "trial":
                 self._log(T("trial_left", n=left))
             elif state == "expired":
                 self._log(T("demo_over"))
@@ -707,7 +732,10 @@ class App:
     def _set_demo_label(self):
         """Обновляет постоянную строку состояния демо и ссылку покупки."""
         try:
-            if self.lic_state == "trial":
+            if self.lic_state == "demo":
+                self.demo_lbl.config(text=T("demo_wm"), fg="#e5c07b")
+                self._show_buy_link()
+            elif self.lic_state == "trial":
                 self.demo_lbl.config(text=T("trial_left", n=self.lic_left), fg="#e5c07b")
                 self._hide_buy_link()
             elif self.lic_state == "expired":
