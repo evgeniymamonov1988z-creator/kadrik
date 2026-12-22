@@ -259,6 +259,8 @@ REPO_BRANCH = "main"
 
 # Сайт для покупки полной версии
 SITE_URL = "https://evgeniymamonov.com"
+# Вариант теста показа предложения в демо: "immediate" | "after_action".
+DEMO_OFFER_VARIANT = "immediate"
 
 # Настройки по умолчанию (умный режим)
 CFG = {
@@ -772,7 +774,7 @@ class App:
         # Подставляем отпечаток компьютера (без номера копии) — как у
         # «Записи экрана»: product=AF&machine=<отпечаток>.
         lang = "en" if LANG == "en" else "ru"
-        params = {"lang": lang}
+        params = {"lang": lang, "offer": DEMO_OFFER_VARIANT}
         try:
             if HAS_LIC:
                 params.update(lic.buy_params())
