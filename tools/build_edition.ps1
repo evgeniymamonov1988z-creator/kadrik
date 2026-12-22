@@ -40,6 +40,9 @@ if (-not (Test-Path $distDir)) { throw ('Folder not found: ' + $distDir) }
 if (Test-Path 'dist\Kadrik') { Remove-Item 'dist\Kadrik' -Recurse -Force }
 Rename-Item -LiteralPath $distDir -NewName 'Kadrik' -Force
 $newDir = 'dist\Kadrik'
+$newDirAbs = Join-Path $PWD $newDir
+$issIcon = Join-Path $newDirAbs 'icon.ico'
+$issFiles = Join-Path $newDirAbs '*'
 if ($isDemo) {
   $c = [char[]](0x041A,0x0430,0x0434,0x0440,0x0438,0x043A)
   $exeName = 'Demo ' + (-join $c) + '.exe'
@@ -80,7 +83,7 @@ DisableProgramGroupPage=yes
 UninstallDisplayIcon={app}\$exeName
 OutputDir=$out
 OutputBaseFilename=$baseName
-SetupIconFile=$newDir\icon.ico
+SetupIconFile=$issIcon
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -103,7 +106,7 @@ Type: files; Name: "{userappdata}\MAMONOV\.demo_date_AF"
 [Registry]
 Root: HKCU; Subkey: "Software\MAMONOV"; ValueName: "first_AF"; Flags: deletevalue
 [Files]
-Source: "$newDir\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "$issFiles"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 [Icons]
 Name: "{group}\{cm:AppShortcut}"; Filename: "{app}\$exeName"
 Name: "{autodesktop}\{cm:AppShortcut}"; Filename: "{app}\$exeName"; Tasks: desktopicon
