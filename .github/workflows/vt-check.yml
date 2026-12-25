@@ -1,0 +1,143 @@
+name: VirusTotal check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  vt:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Install requests
+        run: python3 -m pip install --quiet --break-system-packages requests 2>/dev/null || python3 -m pip install --quiet requests
+
+      - name: Check installers on VirusTotal
+        env:
+          VT_API_KEY: ${{ secrets.VT_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import os, sys, time, json, hashlib
+          import requests
+
+          KEY = os.environ['VT_API_KEY']
+          API = 'https://www.virustotal.com/api/v3'
+          H = {'x-apikey': KEY}
+          MIN_GAP = 17.0
+          last = [0.0]
+
+          def api(method, url, **kw):
+              for attempt in range(8):
+                  gap = MIN_GAP - (time.time() - last[0])
+                  if gap > 0:
+                      time.sleep(gap)
+                  r = requests.request(method, url, headers=H, timeout=300, **kw)
+                  last[0] = time.time()
+                  if r.status_code == 429:
+                      wait = int(r.headers.get('Retry-After', '60') or 60)
+                      print('429 Too Many Requests, sleep', wait, flush=True)
+                      time.sleep(wait)
+                      continue
+                  return r
+              return r
+
+          # name, url, expected sha256 (signed files)
+          FILES = [
+              ('Ekrannik-Setup.exe', 'https://github.com/evgeniymamonov1988z-creator/Zapis-ekrana/releases/download/auto-build-nuitka/Ekrannik-Setup.exe', 'd42b98eeeaa89e2c5a233afcdd1de887a3f93bd92bb2b6510985d428d33fe014'),
+              ('Ustanovka.Demo.Kadrik.exe', 'https://github.com/evgeniymamonov1988z-creator/kadrik/releases/download/auto-build-nuitka/Ustanovka.Demo.Kadrik.exe', '39b98f6485b9b6c113814ea008151b8a13baf2d5b94457bc174f96e07bdf9cf8'),
+              ('Ustanovka.Diktik.VoiceNote.exe', 'https://github.com/evgeniymamonov1988z-creator/diktik/releases/download/auto-build/Ustanovka.Diktik.VoiceNote.exe', '8ee644dde8c6981dd8410e61c7314662b659bd79bf4a4131ea025ddb14182c78'),
+              ('Ekrannik-Full-Setup.exe', 'https://evgeniymamonov.com/Ekrannik-Full-Setup.exe', 'd036714af6ddfb1650408336c28e94725a9e8a663567aac4e176f8a3cdffa315'),
+              ('Kadrik-Full-Setup.exe', 'https://evgeniymamonov.com/Kadrik-Full-Setup.exe', '3aa9b256f85a3d1030b5d6a79dc2c5124dbf5084a897629b0825c50457c3a212'),
+              ('Diktik-Full-Setup.exe', 'https://evgeniymamonov.com/Diktik-Full-Setup.exe', '023bbed2901b547a4b44513e2b5e27ff48f3f6ffcddb1bb7937b1b941d7fd52a'),
+          ]
+
+          # Old hashes from the site badges (to identify what they pointed to)
+          OLD = [
+              ('badge screen-recorder (AE)', '1f492b53a11b2f2ffd586199cac60074bba0db8312ad83b43cf74e38706a49e7'),
+              ('badge kadrik (AF)', 'bc13760cd800c6d4ceac6506cc17ed73c79b0ca59e32e5c014a4e22783c22413'),
+              ('badge diktik (AG)', '15efc7102194d0e03d5bbe4248c9f7176a1affedd764a6ba4327b31988708d25'),
+          ]
+
+          def stats_str(stats):
+              if not stats:
+                  return 'n/a'
+              return 'malicious=%s suspicious=%s undetected=%s harmless=%s timeout=%s' % (
+                  stats.get('malicious'), stats.get('suspicious'), stats.get('undetected'),
+                  stats.get('harmless'), stats.get('timeout'))
+
+          out = []
+          print('=== OLD BADGE HASHES ===', flush=True)
+          for label, h in OLD:
+              r = api('GET', API + '/files/' + h)
+              if r.status_code == 200:
+                  a = r.json()['data']['attributes']
+                  print('%s: name=%s size=%s stats=[%s] first=%s' % (
+                      label, a.get('meaningful_name'), a.get('size'), stats_str(a.get('last_analysis_stats')),
+                      a.get('first_submission_date')), flush=True)
+                  out.append({'label': label, 'hash': h, 'name': a.get('meaningful_name'), 'size': a.get('size'),
+                              'stats': a.get('last_analysis_stats')})
+              else:
+                  print('%s: HTTP %s' % (label, r.status_code), flush=True)
+
+          print('=== NEW SIGNED FILES ===', flush=True)
+          for name, url, expected in FILES:
+              print('--- ' + name + ' (' + expected + ')', flush=True)
+              r = api('GET', API + '/files/' + expected)
+              if r.status_code == 200:
+                  a = r.json()['data']['attributes']
+                  stats = a.get('last_analysis_stats')
+                  analysis_id = None
+                  print('already known: ' + stats_str(stats), flush=True)
+              elif r.status_code == 404:
+                  path = '/tmp/' + name
+                  h = hashlib.sha256()
+                  size = 0
+                  with requests.get(url, stream=True, timeout=900) as rr:
+                      rr.raise_for_status()
+                      with open(path, 'wb') as f:
+                          for chunk in rr.iter_content(1 << 20):
+                              if chunk:
+                                  f.write(chunk); h.update(chunk); size += len(chunk)
+                  got = h.hexdigest()
+                  print('downloaded %d bytes, sha256 %s, match=%s' % (size, got, got == expected), flush=True)
+                  if got != expected:
+                      out.append({'name': name, 'hash': expected, 'error': 'sha mismatch: ' + got})
+                      continue
+                  if size > 32 * 1024 * 1024:
+                      u = api('GET', API + '/files/upload_url')
+                      upload_url = u.json()['data']
+                  else:
+                      upload_url = API + '/files'
+                  with open(path, 'rb') as f:
+                      r2 = api('POST', upload_url, files={'file': (name, f, 'application/octet-stream')})
+                  print('upload HTTP', r2.status_code, flush=True)
+                  if r2.status_code not in (200, 201):
+                      print(r2.text[:500], flush=True)
+                      out.append({'name': name, 'hash': expected, 'error': 'upload HTTP ' + str(r2.status_code)})
+                      continue
+                  analysis_id = r2.json()['data']['id']
+                  stats = None
+                  for i in range(80):
+                      time.sleep(20)
+                      ra = api('GET', API + '/analyses/' + analysis_id)
+                      st = ra.json()['data']['attributes']
+                      status = st.get('status')
+                      if status == 'completed':
+                          stats = st.get('stats')
+                          break
+                      if i % 5 == 0:
+                          print('  analysis status: ' + str(status), flush=True)
+                  if stats is None:
+                      print('analysis not completed in time', flush=True)
+              else:
+                  print('lookup HTTP', r.status_code, r.text[:200], flush=True)
+                  out.append({'name': name, 'hash': expected, 'error': 'lookup HTTP ' + str(r.status_code)})
+                  continue
+              print('RESULT %s | %s | %s' % (name, expected, stats_str(stats)), flush=True)
+              out.append({'name': name, 'hash': expected, 'stats': stats, 'permalink': 'https://www.virustotal.com/gui/file/' + expected})
+
+          print('=== JSON ===', flush=True)
+          print(json.dumps(out, ensure_ascii=False), flush=True)
+          PY
