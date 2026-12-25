@@ -1,0 +1,50 @@
+name: VirusTotal details
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  vt:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Install requests
+        run: python3 -m pip install --quiet --break-system-packages requests 2>/dev/null || python3 -m pip install --quiet requests
+
+      - name: Show VirusTotal detection details
+        env:
+          VT_API_KEY: ${{ secrets.VT_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import os, time, json, requests
+
+          KEY = os.environ['VT_API_KEY']
+          API = 'https://www.virustotal.com/api/v3'
+          H = {'x-apikey': KEY}
+          HASHES = [
+              ('Ekrannik-Setup.exe (new, demo)', 'd42b98eeeaa89e2c5a233afcdd1de887a3f93bd92bb2b6510985d428d33fe014'),
+              ('Ekrannik-Full-Setup.exe (new, full)', 'd036714af6ddfb1650408336c28e94725a9e8a663567aac4e176f8a3cdffa315'),
+              ('old AE badge file', '1f492b53a11b2f2ffd586199cac60074bba0db8312ad83b43cf74e38706a49e7'),
+          ]
+          last = 0.0
+          for label, h in HASHES:
+              gap = 17.0 - (time.time() - last)
+              if gap > 0:
+                  time.sleep(gap)
+              r = requests.get(API + '/files/' + h, headers=H, timeout=120)
+              last = time.time()
+              print('==== ' + label + ' | ' + h + ' | HTTP ' + str(r.status_code), flush=True)
+              if r.status_code != 200:
+                  print(r.text[:300], flush=True)
+                  continue
+              a = r.json()['data']['attributes']
+              print('names:', (a.get('names') or [])[:5], 'size:', a.get('size'), flush=True)
+              print('stats:', json.dumps(a.get('last_analysis_stats')), flush=True)
+              res = a.get('last_analysis_results') or {}
+              for eng, v in res.items():
+                  if v.get('category') not in ('undetected', 'harmless', 'type-unsupported'):
+                      print('  %-24s %-10s %-30s %s' % (eng, v.get('category'), v.get('result'), v.get('method')), flush=True)
+          PY
